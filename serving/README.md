@@ -11,10 +11,12 @@ a real card issuer actually uses:
   provisioning) are periodic portfolio runs, not point-of-event decisions.
   Scores the entire 924,621-customer test portfolio in ~6 min (~2,500
   customers/s) on one machine; memory-safe by streaming customer-contiguous
-  chunks, so any portfolio size fits. Runs as a scheduled Cloud Run Job.
+  chunks, so any portfolio size fits. Packaged to run as a Cloud Run Job on a
+  schedule (see Deploy).
 * **Real-time API (on-demand)**, [`app/main.py`](app/main.py). A FastAPI
   service for single-customer lookups (a risk analyst or servicing agent
-  pulling one account's current PD + reason codes), deployed on Cloud Run.
+  pulling one account's current PD + reason codes). It ran on Cloud Run in
+  June 2026 and has since been shut down.
 
 Both modes call the same model and the same feature code, verified identical
 to the bit (`tests/test_batch.py` checks batch == API on the same customers),
@@ -87,7 +89,8 @@ curl -s localhost:8080/score -H 'content-type: application/json' -d '{
 
 ## Interactive demo (analyst dashboard)
 
-**Live:** https://amex-risk-demo-634289062173.us-central1.run.app
+The dashboard ran on Cloud Run in June 2026 and has since been shut down.
+Run it locally with the first command below.
 
 A **Streamlit** dashboard ([`demo/streamlit_app.py`](demo/streamlit_app.py)) is
 the human-facing surface a risk analyst would use for a single account: pick a
@@ -140,7 +143,7 @@ gcloud run jobs execute amex-batch-score --region="$REGION"
 The service is serverless and scales to zero (no idle cost). CI/CD in
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) tests and builds on
 every push, and deploys to Cloud Run on `main` once `GCP_SA_KEY` / `GCP_PROJECT`
-secrets are set.
+secrets are set. They are not set now, so CI only tests and builds.
 
 ## Production notes (known limitations)
 
@@ -149,5 +152,6 @@ secrets are set.
   deployment.
 * **Model registry:** the artifact is versioned by its training iteration; a real
   deployment would push to a registry (Vertex AI Model Registry) with lineage.
-* **Auth:** the demo API is public (`--allow-unauthenticated`) so it can be
-  curled; a real deployment would put it behind IAM / an API gateway.
+* **Auth:** the deploy scripts make the API and dashboard public
+  (`--allow-unauthenticated`) so they can be curled; a real deployment would
+  put them behind IAM / an API gateway.
