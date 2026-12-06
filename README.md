@@ -5,18 +5,21 @@ balance, using 13 months of anonymized monthly statement data. This repo
 implements an end-to-end, memory-efficient ML pipeline for the
 [Kaggle American Express - Default Prediction](https://www.kaggle.com/competitions/amex-default-prediction)
 competition: from 48 GB of raw data to a calibrated, explainable model
-deployed live as an API.
+served as an API.
 
 > **Status:** end-to-end, including deployment. Data -> features -> tuned
 > GBDTs -> credit-risk evaluation (calibration, SHAP, drift) -> GRU sequence
 > model -> 3-way blend (OOF Amex 0.795) -> batch portfolio scoring + a
-> calibrated model live on Google Cloud Run. See [`serving/`](serving/).
+> calibrated model behind a FastAPI service and a Streamlit dashboard. See
+> [`serving/`](serving/).
 
-### Live
+### Deployment
 
-* **Interactive demo (risk-analyst dashboard):** https://amex-risk-demo-634289062173.us-central1.run.app
-  Pick a customer, see their PD, risk band and SHAP reason codes, and run what-if scenarios.
-* **Inference API (OpenAPI docs):** https://amex-default-api-634289062173.us-central1.run.app/docs
+The API and the risk-analyst dashboard ran on Google Cloud Run in June 2026
+and have since been shut down, so there is no live link. Both run locally
+with the commands in [`serving/`](serving/). In the dashboard you pick a
+customer, see their PD, risk band and SHAP reason codes, and run what-if
+scenarios.
 
 ### Highlights
 
@@ -34,7 +37,7 @@ deployed live as an API.
   trained on a GCP L4 GPU for model diversity.
 * **Deployed:** a FastAPI service using the same feature code as training (no
   serving skew, test-proven), calibrated PD + reason codes, containerized,
-  tested (pytest), CI/CD (GitHub Actions), live on Cloud Run.
+  tested (pytest), CI (GitHub Actions), ran on Cloud Run.
 
 **Tech:** Python, pandas, PyArrow, LightGBM, XGBoost, PyTorch, scikit-learn,
 SHAP, FastAPI, Docker, GitHub Actions, Google Cloud (Compute Engine, Cloud
@@ -318,9 +321,9 @@ silent defect monitoring exists to surface. (`score_drift.png`, `reports/drift_p
 * **Monitoring:** track feature and score PSI vs the training population;
   re-fit/recalibrate if score PSI > 0.1 or material feature drift appears.
 
-## 8. Deployment: batch portfolio scoring + a live explainable API
+## 8. Deployment: batch portfolio scoring + an explainable real-time API
 
-Deployed in the two modes a card issuer actually uses (full design in
+Built for the two modes a card issuer actually uses (full design in
 [`serving/`](serving/)):
 
 * **Batch portfolio scoring (primary).** Behavioural default models are
@@ -330,10 +333,11 @@ Deployed in the two modes a card issuer actually uses (full design in
   be the wrong architecture. [`serving/app/batch_score.py`](serving/app/batch_score.py)
   scores the entire 924,621-customer portfolio in ~6 min (~2,500
   customers/s), streaming customer-contiguous chunks so any size fits in
-  memory; runs as a scheduled Cloud Run Job.
-* **Real-time API (on-demand).** A containerized FastAPI service on Cloud Run
-  (serverless, scales to zero) for single-customer lookups, returning a
-  calibrated PD, risk band, and SHAP adverse-action reason codes.
+  memory; packaged to run as a Cloud Run Job on a schedule.
+* **Real-time API (on-demand).** A containerized FastAPI service for
+  single-customer lookups, returning a calibrated PD, risk band, and SHAP
+  adverse-action reason codes. It ran on Cloud Run (serverless, scales to
+  zero) in June 2026 and has since been shut down.
 
 Both modes share the same model and feature code (verified identical to the
 bit), so there is no train/serve or batch/online skew.
@@ -364,7 +368,8 @@ What this part demonstrates (the production-engineering signal):
   feeding the offline PSI drift job.
 * **Tested + containerized + CI/CD:** pytest suite, multi-stage Dockerfile,
   and a GitHub Actions pipeline ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))
-  that tests, builds, and deploys.
+  that tests and builds on every push, and deploys to Cloud Run only when GCP
+  credentials are set as repo secrets.
 
 ## 9. Repository layout
 
@@ -384,7 +389,7 @@ amex/
 ├── outputs/                        # large regenerable artifacts (gitignored)
 │   ├── models/                     # per-fold LightGBM models + cv_metadata.json
 │   └── submissions/                # submission CSVs
-├── .github/workflows/ci.yml        # CI/CD: lint, test, build, deploy
+├── .github/workflows/ci.yml        # CI: test, build, deploy if GCP secrets are set
 ├── src/                            # offline pipeline (data -> features -> models)
 │   ├── config.py · metric.py · profile_data.py · eda.py · plot_importance.py
 │   ├── convert_to_parquet.py · feature_engineering.py        # data + features
@@ -400,7 +405,7 @@ amex/
     │   ├── monitoring.py           # structured logs + Prometheus metrics
     │   └── batch_score.py          # batch portfolio scoring (primary deployment)
     ├── artifacts/                  # served model.txt + calibrator + feature names
-    ├── demo/                       # Streamlit analyst dashboard (live on Cloud Run)
+    ├── demo/                       # Streamlit analyst dashboard
     ├── tests/                      # pytest: skew proof, API, batch
     ├── Dockerfile · deploy_cloudrun.sh · train_serving_model.py
     └── README.md                   # deployment design + architecture

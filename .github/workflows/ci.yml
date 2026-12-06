@@ -20,7 +20,8 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r serving/requirements.txt pytest
+          # starlette's TestClient needs httpx2, which fastapi does not install
+          pip install -r serving/requirements.txt pytest httpx2
 
       - name: Run tests (skew + API smoke)
         run: pytest serving/tests -q
