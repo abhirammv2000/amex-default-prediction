@@ -1,17 +1,14 @@
 # American Express Default Prediction
 
-Predicting the probability that a credit-card customer defaults on their
-balance, using 13 months of anonymized monthly statement data. This repo
-implements an end-to-end, memory-efficient ML pipeline for the
+This project predicts the probability that a credit card customer defaults
+on their balance, from 13 months of anonymized monthly statements. The data
+is from the
 [Kaggle American Express - Default Prediction](https://www.kaggle.com/competitions/amex-default-prediction)
-competition: from 48 GB of raw data to a calibrated, explainable model
-served as an API.
-
-> **Status:** end-to-end, including deployment. Data -> features -> tuned
-> GBDTs -> credit-risk evaluation (calibration, SHAP, drift) -> GRU sequence
-> model -> 3-way blend (OOF Amex 0.795) -> batch portfolio scoring + a
-> calibrated model behind a FastAPI service and a Streamlit dashboard. See
-> [`serving/`](serving/).
+competition, 48 GB of raw CSVs. I built features, tuned gradient-boosted
+trees, added a GRU sequence model and a three-way blend (OOF Amex 0.795),
+evaluated the result as a credit-risk model (calibration, SHAP, drift), and
+served a calibrated model through batch scoring, a FastAPI service and a
+Streamlit dashboard ([`serving/`](serving/)).
 
 ### Deployment
 
@@ -21,23 +18,24 @@ with the commands in [`serving/`](serving/). In the dashboard you pick a
 customer, see their PD, risk band and SHAP reason codes, and run what-if
 scenarios.
 
-### Highlights
+### Summary
 
-* **Memory-safe pipeline** processing 48 GB of raw CSVs on a 16 GB-RAM machine
-  via chunked streaming, `float32` Parquet, and column-batched aggregation.
-  Nothing is ever fully loaded into memory.
-* **Iterative, OOF-validated modelling** (every score is 5-fold OOF): baseline
-  LightGBM 0.79123 -> trend features 0.79266 -> +XGBoost blend 0.79294 ->
-  +GRU sequence model 0.79545 (competition winners scored ~0.808). Includes a
-  documented negative result (tuning didn't help).
-* **Evaluated as a credit-risk model, not just a leaderboard score:**
-  probability calibration, KS/decile/approval economics, SHAP adverse-action
-  reason codes, and PSI drift monitoring (which caught a real train/test bug).
-* **Reproducible cloud workflow** for GPU/GBDT training, plus a GRU (PyTorch)
-  trained on a GCP L4 GPU for model diversity.
-* **Deployed:** a FastAPI service using the same feature code as training (no
-  serving skew, test-proven), calibrated PD + reason codes, containerized,
-  tested (pytest), CI (GitHub Actions), ran on Cloud Run.
+* The raw CSVs are 48 GB and the laptop has 16 GB of RAM. The pipeline streams
+  them in chunks into `float32` Parquet and aggregates columns in batches, so
+  the full table is never in memory.
+* Every score is 5-fold out-of-fold. LightGBM scored 0.79123 as a baseline and
+  0.79266 with trend features. Blending in XGBoost gave 0.79294, and adding a
+  GRU gave 0.79545. The competition winners scored about 0.808. Hyperparameter
+  tuning did not help, and that result stays in the table.
+* I also evaluated it the way a credit-risk team would: calibration, KS and
+  decile tables, approval-rate trade-offs, SHAP reason codes for adverse-action
+  notices, and PSI drift monitoring. The drift check caught a real train/test
+  encoding bug.
+* GBDT training ran on a GCP spot VM and the GRU (PyTorch) on a GCP L4 GPU.
+* The FastAPI service runs the same feature code as training, and a test checks
+  that its features match the training table. It returns a calibrated PD with
+  reason codes. It is containerized, tested with pytest, built by GitHub
+  Actions, and ran on Cloud Run.
 
 **Tech:** Python, pandas, PyArrow, LightGBM, XGBoost, PyTorch, scikit-learn,
 SHAP, FastAPI, Docker, GitHub Actions, Google Cloud (Compute Engine, Cloud
@@ -153,8 +151,8 @@ submission.csv
 ## 5. Modelling
 
 * **Model:** LightGBM (`binary` objective), 5-fold StratifiedKFold CV.
-* **Early stopping** on the official Amex metric (not log-loss), so the model
-  is optimized for what actually scores.
+* **Early stopping** uses the official Amex metric rather than log-loss, so
+  training optimizes the number that gets scored.
 * **Categorical features** passed natively to LightGBM.
 * Out-of-fold (OOF) predictions give a leakage-free CV estimate; test
   predictions average the five fold models.
@@ -171,7 +169,7 @@ Key hyperparameters (see [`train_baseline.py`](src/train_baseline.py)):
 
 Training the wide (1,628-feature) model is memory-bound on a 16 GB laptop, so
 the training step is offloaded to a GCP spot VM (`n2-highmem-8`, 8 vCPU /
-64 GB); see [`cloud/`](cloud/). The workflow is unattended and fault-tolerant:
+64 GB); see [`cloud/`](cloud/). The job runs unattended:
 
 * [`cloud/launch.sh`](cloud/launch.sh) enables the APIs, uploads code + the
   feature table to a GCS bucket, and creates a spot VM (~$0.10-0.15/hr).
@@ -180,9 +178,9 @@ the training step is offloaded to a GCP spot VM (`n2-highmem-8`, 8 vCPU /
   CV metadata back to GCS with a `_STATUS` marker, and powers the VM off so
   billing stops automatically.
 
-Because the job is driven by the VM (not the local session) and signals
-completion through GCS, the run survives laptop sleeps/disconnects. The
-whole 5-fold training completes in ~10-15 minutes for a few cents.
+The VM drives the job and reports completion through GCS, so the run keeps
+going if the laptop sleeps or disconnects. The 5-fold training takes about
+10 to 15 minutes and costs a few cents.
 
 ## 6. Results
 
@@ -202,27 +200,26 @@ StratifiedKFold split.
 
 For context, the competition's private-leaderboard winners scored ~0.808, and
 a single LightGBM on aggregated features typically lands around 0.78-0.79, so
-this model is competitive, and the CV is tight (std < 0.004) across folds.
+this model is competitive. The standard deviation across folds is under 0.004.
 
 **Reading the iterations:**
-* **v2** (trend features) was the biggest lever: capturing how a customer's
-  account is changing, not just its level. 18 of the top-100 features by
-  gain are the new derived features.
+* **v2** (trend features) helped most. The new features describe how an
+  account is changing as well as where it stands, and 18 of the top 100
+  features by gain are among them.
 * **v3** (tuning) did not improve the score. The Optuna search only completed
   9 trials inside its time budget (each trial is slow on 1,628 features), and
-  the hand-chosen baseline params were already near-optimal. A negative
-  result, kept in the table for transparency.
-* **v4** (blend) gave a small but real lift. XGBoost is the weaker solo
+  the hand-chosen baseline params were already near-optimal. I kept the
+  result in the table anyway.
+* **v4** (blend) gave a small lift. XGBoost is the weaker solo
   model, but it is decorrelated enough from LightGBM that a 0.86/0.14 blend
   (weight chosen on OOF, not the test set) beats either alone.
-* **v5** (deep learning) was the biggest single jump after v2, and the most
-  interesting result. A GRU over the raw 13-month statement sequences (no
-  aggregation) is the weakest solo model (0.78671), yet adding it lifts the
-  blend to 0.79545 (+0.0025). Why: the GBDTs are nearly redundant with each
-  other (LGB-XGB correlation 0.995), whereas the GRU is a different model
-  family and correlates only 0.983, so the OOF-optimal blend gives it 32%
-  weight despite its lower solo score. A sequence model isn't the production
-  model of record here, but it diversifies the ensemble.
+* **v5** (deep learning) was the biggest jump after v2. A GRU over the raw
+  13-month statement sequences, with no aggregation, is the weakest model on
+  its own (0.78671), yet adding it lifts the blend to 0.79545 (+0.0025). The
+  two GBDTs are nearly redundant (LGB-XGB correlation 0.995), while the GRU
+  is a different kind of model and correlates only 0.983, so the OOF-optimal
+  blend gives it 32% weight despite its lower solo score. The served model
+  is still the single LightGBM. The GRU only helps the blend.
 
 ### Deep-learning model (the temporal view)
 
@@ -259,9 +256,9 @@ customer's most recent statement carries the most predictive signal.
 
 ## 7. From Kaggle metric to a deployable credit-risk model
 
-The competition metric only measures rank ordering. A model used for real
-lending decisions has to clear a higher bar, so this section treats the model
-as a credit scorecard and asks the questions a model-risk team would. All
+The competition metric only measures rank ordering. A model used for lending
+decisions needs more than that, so this section evaluates it as a credit
+scorecard, with the checks a model-risk team would run. All
 numbers are computed on the out-of-fold predictions ([`evaluate_risk.py`](src/evaluate_risk.py),
 [`explain.py`](src/explain.py), [`drift.py`](src/drift.py)).
 
@@ -299,8 +296,8 @@ transfer to the test period. Drift monitoring also caught a real bug: two
 categorical features showed extreme PSI, which turned out to be a train/test
 label-encoding inconsistency (codes were fit independently per split). Fixed
 in [`feature_engineering.py`](src/feature_engineering.py) by fitting the
-category maps on train and persisting them for test, exactly the class of
-silent defect monitoring exists to surface. (`score_drift.png`, `reports/drift_psi.csv`)
+category maps on train and persisting them for test. This is the kind of
+silent bug drift monitoring is there to catch. (`score_drift.png`, `reports/drift_psi.csv`)
 
 <p align="center">
   <img src="reports/figures/score_bands.png" width="45%" alt="Default rate by risk decile">
@@ -323,14 +320,14 @@ silent defect monitoring exists to surface. (`score_drift.png`, `reports/drift_p
 
 ## 8. Deployment: batch portfolio scoring + an explainable real-time API
 
-Built for the two modes a card issuer actually uses (full design in
-[`serving/`](serving/)):
+There are two ways to score, matching how a card issuer would use this kind
+of model (design in [`serving/`](serving/)):
 
 * **Batch portfolio scoring (primary).** Behavioural default models are
   scored in batch: the inputs (monthly statements) update once per cycle and
   the decisions they feed (line reviews, risk-based pricing, collections,
-  IFRS 9/CECL provisioning) are periodic portfolio runs, so real-time would
-  be the wrong architecture. [`serving/app/batch_score.py`](serving/app/batch_score.py)
+  IFRS 9/CECL provisioning) are periodic portfolio runs, so batch is the right
+  fit. [`serving/app/batch_score.py`](serving/app/batch_score.py)
   scores the entire 924,621-customer portfolio in ~6 min (~2,500
   customers/s), streaming customer-contiguous chunks so any size fits in
   memory; packaged to run as a Cloud Run Job on a schedule.
@@ -355,14 +352,14 @@ curl -s $URL/score -H 'content-type: application/json' -d '{"statements":[
     {"feature":"D_39_last","description":"most recent delinquency (D_39)","contribution":0.74}]}]}
 ```
 
-What this part demonstrates (the production-engineering signal):
+How the serving side is built:
 
 * **No training/serving skew:** the API runs the same feature-engineering
   code as training ([`serving/app/pipeline.py`](serving/app/pipeline.py)); a
   test ([`serving/tests/test_pipeline.py`](serving/tests/test_pipeline.py))
   asserts the online features match the offline training table row-for-row.
-* **Serves the calibrated single LightGBM**, not the research blend: fast,
-  well-calibrated PDs, and explainable.
+* **The served model** is the calibrated single LightGBM, not the research
+  blend, because it is fast, well calibrated and explainable.
 * **Explainability in the response:** SHAP reason codes for adverse-action (ECOA).
 * **Observability:** Prometheus `/metrics` + structured prediction logs
   feeding the offline PSI drift job.
@@ -459,14 +456,14 @@ python src/blend3.py                           # final LGB+XGB+GRU submission
 
 ## 11. Next steps
 
-Done so far: trend/deviation features, Optuna tuning (no gain, see v3),
-XGBoost + blend. Promising directions from here:
+Done so far: trend features, Optuna tuning (no gain, see v3), XGBoost and
+the GRU in a blend. What I would try next:
 
 * **More features:** lag-1 deltas, per-feature slopes, "round-number" payment
   flags, and `after-pay` features (balance minus payment) that ranked highly
   in winning solutions.
-* **CatBoost** as a third blend partner (handles the categoricals natively)
-  and a GRU/Transformer over the raw monthly sequence for more model diversity.
+* **CatBoost** as another blend partner (it handles the categoricals
+  natively), and a Transformer over the raw monthly sequence.
 * **A longer tuning budget:** v3 only fit 9 Optuna trials; a multi-hour
   search (or tuning on a single fold at a lower learning rate) may find gains.
 * **`dart` boosting** and knowledge-distillation/pseudo-labelling on the
